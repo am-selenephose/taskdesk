@@ -136,7 +136,12 @@ export type ProbeResult = { ok: boolean; signedOut?: boolean; error?: string; mo
 const probes = new Map<string, { at: number; r: ProbeResult }>();
 /** The sign-in methods each agent named in its last `initialize` (loginmethods.ts), for the wizard's Sign in step. */
 const auths = new Map<string, AcpAuthMethod[]>();
-export const authMethodsOf = (agent: string): AcpAuthMethod[] => auths.get(agent) ?? [];
+/** Per agent and person: one person's probe never decides the commands another person's wizard offers. */
+export const authMethodsOf = (agent: string, person: string | null | undefined): AcpAuthMethod[] => auths.get(`${agent}\0${person ?? ''}`) ?? [];
+/** The probe cache's key: agent, person, and the names of the env it ran with (a key changes the answer). */
+export const probeKey = (agent: string, person: string | null | undefined, env?: Record<string, string>) => `${agent}\0${person ?? ''}\0${env ? Object.keys(env).sort().join(',') : ''}`;
+/** Whether a cache key belongs to this agent (and person, when given). Pure, tested. */
+export const probeKeyOf = (k: string, agent: string, person?: string | null) => k.startsWith(person === undefined ? `${agent}\0` : `${agent}\0${person ?? ''}\0`);
 
 /**
  * One short session as the person: initialize, session/new in their home, close. Signed in and models when it works;
@@ -144,7 +149,7 @@ export const authMethodsOf = (agent: string): AcpAuthMethod[] => auths.get(agent
  */
 export async function probe(spec: AcpAgentSpec, person: string | null | undefined, timeout = 45_000, env?: Record<string, string>): Promise<ProbeResult> {
   // With the provider's key (`env`) the answer differs: its own cache entry.
-  const key = `${spec.id}\0${person ?? ''}\0${env ? Object.keys(env).join(',') : ''}`;
+  const key = probeKey(spec.id, person, env);
   const hit = probes.get(key);
   if (hit && Date.now() - hit.at < 10 * 60_000) return hit.r;
   // An agent with a sign-in check of its own: no session without a sign-in (Kiro would open a browser login).
@@ -167,7 +172,7 @@ export async function probe(spec: AcpAgentSpec, person: string | null | undefine
   let r: ProbeResult;
   try {
     const init = await acp.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
-    auths.set(spec.id, acpAuthMethods(init));
+    auths.set(`${spec.id}\0${person ?? ''}`, acpAuthMethods(init));
     const cwd = perPerson() && person ? homeOf(getPerson(person)?.linuxUser ?? '') : os.homedir();
     const s = await acp.request<AcpSession>('session/new', { cwd, mcpServers: [] });
     remember(spec, s, '', person);
@@ -199,10 +204,9 @@ export function openAgent(agent: string, person: string | null | undefined) {
  */
 export function mayProbe(spec: AcpAgentSpec, person: string | null | undefined): boolean {
   if (!perPerson()) return true;
-  const key = `${spec.id}\0${person ?? ''}`;
-  return opened.has(key) || probes.has(key) || !!load(person)[spec.id];
+  return opened.has(`${spec.id}\0${person ?? ''}`) || [...probes.keys()].some((k) => probeKeyOf(k, spec.id, person)) || !!load(person)[spec.id];
 }
 /** A sign-in or a finished turn: the next status check probes again (only for `person` when given). */
 export const forgetProbe = (agent: string, person?: string | null) => {
-  for (const k of probes.keys()) if (person === undefined ? k.startsWith(`${agent}\0`) : k === `${agent}\0${person ?? ''}`) probes.delete(k);
+  for (const k of [...probes.keys()]) if (probeKeyOf(k, agent, person)) probes.delete(k);
 };

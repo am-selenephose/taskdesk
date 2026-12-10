@@ -262,7 +262,7 @@ export function register(router: Router) {
             keyless: body.keyless === true,
             models: Array.isArray(body.models) ? body.models.map(String) : undefined,
             agent: typeof body.agent === 'string' ? body.agent : undefined,
-          });
+          }, ctx.person);
           if (p.kind === 'acp' && p.agent) openAgent(p.agent, ctx.person);
           return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
         } catch (e) {
@@ -373,7 +373,7 @@ export function register(router: Router) {
           ...(typeof body.keyless === 'boolean' ? { keyless: body.keyless } : {}),
           ...(Array.isArray(body.models) ? { models: body.models.map(String) } : {}),
           ...(typeof body.loop === 'boolean' ? { loop: body.loop } : {}),
-        });
+        }, ctx.person);
         return json(res, 200, withLimit(await providerStatus(next, ctx.person), ctx.person));
       } catch (e) {
         return json(res, 400, { error: (e as Error).message });

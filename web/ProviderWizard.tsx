@@ -29,6 +29,7 @@ import {
   fieldShown,
   fieldsOf,
   initialValues,
+  linkHost,
   linkProvider,
   methodsFor,
   moreCount,
@@ -492,7 +493,11 @@ function SignInStep({ entry, catalog, prov, onProv, onBack, onClose }: { entry: 
                 {m.command && !lp && <span className="tm-note">{tr('Runs: {cmd}', { cmd: m.command })}</span>}
               </div>
             )}
-            {m.link && m.kind === 'key' && <a className="wiz-link" href={m.link} target="_blank" rel="noreferrer">{tr('Get a key')}</a>}
+            {m.link && m.kind === 'key' && linkHost(m.link) && (
+              <a className="wiz-link" href={m.link} target="_blank" rel="noreferrer" title={m.link}>
+                {tr('Get a key')} <span className="wiz-host">· {linkHost(m.link)}{m.linkFromAgent ? ` · ${tr('link from the agent')}` : ''}</span>
+              </a>
+            )}
           </>
         )}
         {note && <Notice tone="neutral" inline>{serverText(note)}</Notice>}

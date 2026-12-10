@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { CatalogEntry } from './api.ts';
-import { MAIN_KINDS, addBody, configProblems, entryKey, existingOf, fieldsOf, initialValues, linkProvider, methodsFor, moreCount, nextStep, prevStep, reuses, stepsOf, suggestedName, visibleEntries } from './providerwizard.ts';
+import { MAIN_KINDS, addBody, configProblems, entryKey, existingOf, fieldsOf, initialValues, linkHost, linkProvider, methodsFor, moreCount, nextStep, prevStep, reuses, stepsOf, suggestedName, visibleEntries } from './providerwizard.ts';
 
 const e = (kind: CatalogEntry['kind'], label: string, more: Partial<CatalogEntry> = {}): CatalogEntry => ({ kind, label, hint: '', multi: false, ...more });
 const CATALOG: CatalogEntry[] = [
@@ -87,4 +87,11 @@ test('sign-in methods: the server\'s list, OpenRouter\'s browser sign-in only wh
   assert.equal(linkProvider('claude', { kind: 'browser' }), 'claude');
   assert.equal(linkProvider('acp', { kind: 'browser' }), null);
   assert.equal(linkProvider('codex', { kind: 'terminal' }), null);
+});
+
+test('a key link shows its host; only https', () => {
+  assert.equal(linkHost('https://kiro.dev/docs/cli/'), 'kiro.dev');
+  assert.equal(linkHost('http://evil.example'), null);
+  assert.equal(linkHost('javascript:alert(1)'), null);
+  assert.equal(linkHost(undefined), null);
 });

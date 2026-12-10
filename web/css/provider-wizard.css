@@ -40,3 +40,4 @@
   .wiz .dialog-bar { flex-wrap: wrap; }
 }
 .wiz .dialog-bar a { text-decoration: none; }
+.wiz-host { color: var(--ink-faint); }

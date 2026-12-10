@@ -23,7 +23,7 @@ import { AGY_SYSTEM, NOT_SIGNED_IN, agyBin, agyLoginArgs, googleModels, googleUs
 import { readProviderKey } from './tokenstore.ts';
 import { deleteSecret, getSecret, setSecret } from '../kit/lib/secrets.mjs';
 import { accountLoginCommand, claudeConfigured } from './accounts.ts';
-import { agentKeyNames, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
+import { agentEnvOf, agentKeyNames, agentStoreKey, loginMethodsOf, type LoginMethod, type MethodCommands } from './loginmethods.ts';
 import { tierModels, type TierModel } from './fallback.ts';
 import { claudeOptions, codexOptions, type OptionDescriptor } from '../web/modeloptions.ts';
 import { AGENTS, agentSpec, learnedOptions, type AcpAgentSpec } from './acpagents.ts';
@@ -272,6 +272,8 @@ function checked(kind: Kind, baseUrl: string | undefined, key: string | undefine
   if (kind === 'anthropic') url = withoutV1(url);
   let name = keyless ? '' : (key ?? '').trim();
   if (name && !KEY_NAME.test(name)) throw new Error('The key name has only A-Z, 0-9 and _ (e.g. OPENROUTER_API_KEY).');
+  // AGENT_… is the agents' own namespace (loginmethods.ts agentStoreKey): no other provider reads or writes a key there.
+  if (/^AGENT_/.test(name)) throw new Error('Key names that start with AGENT_ are for coding agents; pick another name.');
   if (kind === 'openrouter' && url !== info.baseUrl) throw new Error(`OpenRouter always uses ${info.baseUrl}.`);
   if ((kind === 'ollama' || kind === 'lmstudio') && !LOCAL.test(url)) throw new Error('Local models need an address on this computer (http://127.0.0.1:port).');
   if (kind === 'codex' && url && !HTTPS.test(url) && !LOCAL.test(url)) throw new Error('Give an https:// address, or leave it empty for OpenAI.');
@@ -282,7 +284,7 @@ function checked(kind: Kind, baseUrl: string | undefined, key: string | undefine
   return { baseUrl: url, key: name };
 }
 
-export function addProvider(input: { kind: string; name?: string; baseUrl?: string; key?: string; keyless?: boolean; models?: string[]; agent?: string }): Provider {
+export function addProvider(input: { kind: string; name?: string; baseUrl?: string; key?: string; keyless?: boolean; models?: string[]; agent?: string }, person?: string | null): Provider {
   if (!(input.kind in KINDS) || input.kind === 'claude') throw new Error('Unknown provider type.');
   const kind = input.kind as Kind;
   const info = KINDS[kind];
@@ -290,7 +292,7 @@ export function addProvider(input: { kind: string; name?: string; baseUrl?: stri
   const spec = kind === 'acp' ? agentSpec(input.agent) : undefined;
   if (kind === 'acp' && !spec) throw new Error(`Unknown agent. Known: ${AGENTS.map((a) => a.id).join(', ')}.`);
   const keyless = kind === 'anthropic' && input.keyless === true;
-  const { baseUrl, key } = kind === 'acp' ? { baseUrl: '', key: agentKey({ kind, agent: spec?.id }, input.key) } : kind === 'antigravity' ? { baseUrl: '', key: agentKey({ kind }, input.key) } : checked(kind, input.baseUrl, input.key ?? info.key, keyless);
+  const { baseUrl, key } = kind === 'acp' ? { baseUrl: '', key: agentKey({ kind, agent: spec?.id }, input.key, person) } : kind === 'antigravity' ? { baseUrl: '', key: agentKey({ kind }, input.key, person) } : checked(kind, input.baseUrl, input.key ?? info.key, keyless);
   const list = loadSaved();
   const base = kind === 'anthropic' ? 'custom' : spec ? spec.id : kind;
   const label = spec ? spec.label : info.label;
@@ -317,7 +319,7 @@ const demoFresh = new Set<string>();
 export const demoPending = (id: string) => DEMO && demoFresh.has(id);
 export const demoSignIn = (id: string) => void demoFresh.delete(id);
 
-export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' | 'baseUrl' | 'key' | 'models' | 'loop' | 'keyless'>>): Provider {
+export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' | 'baseUrl' | 'key' | 'models' | 'loop' | 'keyless'>>, person?: string | null): Provider {
   const list = loadSaved();
   const i = list.findIndex((p) => p.id === id);
   if (i < 0) throw new Error('Unknown provider.');
@@ -332,7 +334,7 @@ export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' 
     else delete next.keyless;
   }
   if (patch.key !== undefined && (next.kind === 'acp' || next.kind === 'antigravity')) {
-    const k = agentKey(next, patch.key);
+    const k = agentKey(next, patch.key, person);
     if (k) next.key = k;
     else delete next.key;
   } else if ((patch.baseUrl !== undefined || patch.key !== undefined || patch.keyless !== undefined) && next.kind !== 'acp' && next.kind !== 'antigravity') {
@@ -346,22 +348,30 @@ export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' 
   return withCustomKey(next);
 }
 
-/** An agent provider's key name (ACP agents, Antigravity): the env var the agent reads, only one it names. */
-function agentKey(p: { kind: string; agent?: string }, key: string | undefined): string {
+/** An agent provider's key name (ACP agents, Antigravity): one of the env vars the agent names, kept under the agent's
+ *  own store name (`agentStoreKey`, AGENT_<AGENT>_<VAR>), so it never reads or overwrites another provider's key. The
+ *  env var name or the store name both work. A store name another provider already uses is refused. */
+function agentKey(p: { id?: string; kind: string; agent?: string }, key: string | undefined, person?: string | null): string {
   const k = (key ?? '').trim().toUpperCase();
   if (!k) return '';
-  if (!agentKeyNames(p, p.agent ? authMethodsOf(p.agent) : []).includes(k)) throw new Error(`This agent takes no key named ${k}.`);
-  return k;
+  const auth = p.agent ? authMethodsOf(p.agent, person) : [];
+  const env = agentKeyNames(p, auth).includes(k) ? k : agentEnvOf(p, k, auth);
+  if (!env) throw new Error(`This agent takes no key named ${k}.`);
+  const stored = agentStoreKey(p, env);
+  if (listProviders().some((x) => x.id !== p.id && x.key === stored && (x.kind !== p.kind || x.agent !== p.agent))) throw new Error(`This agent takes no key named ${k}.`);
+  return stored;
 }
 
-/** An agent's own API key as its env (ACP agents, Antigravity), when its provider keeps one and the key is stored.
- *  Only on a computer or a one-person server: a shared server's run-as wrapper passes no agent env (its key names
- *  are not offered there, loginmethods.ts). Never logged, never in an event. */
+/** An agent's own API key as its env (ACP agents, Antigravity), when its provider keeps one and the key is stored:
+ *  the store name mapped back to the agent's env var here, at the start, and nowhere else. Only on a computer or a
+ *  one-person server: a shared server's run-as wrapper passes no agent env (its key names are not offered there,
+ *  loginmethods.ts). Never logged, never in an event. */
 export function agentKeyEnv(p: Provider, person: string | null | undefined): Record<string, string> | undefined {
   if (perPerson() || (p.kind !== 'acp' && p.kind !== 'antigravity') || !p.key) return undefined;
-  if (!agentKeyNames(p, p.agent ? authMethodsOf(p.agent) : []).includes(p.key)) return undefined;
+  const env = agentEnvOf(p, p.key, p.agent ? authMethodsOf(p.agent, person) : []);
+  if (!env) return undefined;
   const value = readKeyFor(p.key, person);
-  return value ? { [p.key]: value } : undefined;
+  return value ? { [env]: value } : undefined;
 }
 
 export function removeProvider(id: string) {
@@ -940,7 +950,7 @@ async function acpStatus(p: Provider, spec: AcpAgentSpec, base: Omit<ProviderSta
   if (!acpBin(spec)) return { ...base, ready: false, status: notInstalled(spec) };
   const loginCommand = acpLoginCommand(spec);
   // The probe may have learned the agent's own sign-in methods (`initialize.authMethods`).
-  const loginMethods = loginMethodsOf(p, place(), { acp: loginCommand, acpStart: acpStart(spec), acpAuth: authMethodsOf(spec.id) });
+  const loginMethods = loginMethodsOf(p, place(), { acp: loginCommand, acpStart: acpStart(spec), acpAuth: authMethodsOf(spec.id, person) });
   // A shared server starts the agent as a person only once they use it (signed in, added it, ran a task on it).
   if (!mayProbe(spec, person)) return { ...base, loginMethods, ready: false, status: `Not checked yet: sign in to ${spec.label} first`, ...(loginCommand ? { loginCommand } : {}) };
   const r = await probe(spec, person, undefined, agentKeyEnv(p, person));
@@ -972,7 +982,7 @@ function acpStart(spec: AcpAgentSpec): string | null {
   return bin ? [shq(bin), ...spec.args.map(shq)].join(' ') : null;
 }
 /** The sign-in commands of a provider here (loginmethods.ts gets them resolved). */
-function commandsOf(p: Provider, spec: AcpAgentSpec | undefined): MethodCommands {
+function commandsOf(p: Provider, spec: AcpAgentSpec | undefined, person: string | null | undefined): MethodCommands {
   // The demo shows every method (its sign-in runs nothing real, routes/accounts.ts).
   if (DEMO && p.kind !== 'claude') return { codex: '"codex"', agy: "agy -p '/login'", ...(spec ? { acp: [spec.bin, ...spec.login].join(' '), acpStart: [spec.bin, ...spec.args].join(' ') } : {}) };
   if (p.kind === 'claude' && !isServer()) {
@@ -994,7 +1004,7 @@ function commandsOf(p: Provider, spec: AcpAgentSpec | undefined): MethodCommands
     const bin = agyBin();
     return { agy: bin ? `"${perPerson() ? AGY_SYSTEM : bin}" ${agyLoginArgs.map((a) => `'${a}'`).join(' ')}` : null };
   }
-  if (spec) return { acp: acpLoginCommand(spec) ?? null, acpStart: acpStart(spec), acpAuth: authMethodsOf(spec.id) };
+  if (spec) return { acp: acpLoginCommand(spec) ?? null, acpStart: acpStart(spec), acpAuth: authMethodsOf(spec.id, person) };
   return {};
 }
 
@@ -1005,7 +1015,7 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
   const signIn = p.kind === 'acp' ? agentSpec(p.agent)?.label : info.signIn;
   const spec = p.kind === 'acp' ? agentSpec(p.agent) : undefined;
   const docs = spec?.docs ?? KIND_DOCS[p.kind];
-  const base = { ...p, engine, caps: ENGINES[engine], editableUrl: !info.fixedUrl, loginMethods: loginMethodsOf(p, place(), commandsOf(p, spec)), ...(docs ? { docs } : {}), ...(signIn ? { signIn } : {}), ...(p.key && KEY_NAME.test(p.key) ? { keyCommand: keyCommand(p.key) } : {}) };
+  const base = { ...p, engine, caps: ENGINES[engine], editableUrl: !info.fixedUrl, loginMethods: loginMethodsOf(p, place(), commandsOf(p, spec, person)), ...(docs ? { docs } : {}), ...(signIn ? { signIn } : {}), ...(p.key && KEY_NAME.test(p.key) ? { keyCommand: keyCommand(p.key) } : {}) };
   if (demoPending(p.id)) return { ...base, ready: false, status: p.kind === 'ollama' || p.kind === 'lmstudio' ? `Not running at ${p.baseUrl ?? info.baseUrl ?? ''}` : p.key && !base.loginMethods.some((m) => m.kind !== 'key') ? `Key missing: ${p.key}` : 'Not signed in' };
   if (DEMO && p.kind === 'acp') return { ...base, ready: true, status: `Signed in · ${acpModelsOf(p, person).length} models` };
   if (DEMO && p.kind !== 'claude') {

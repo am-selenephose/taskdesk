@@ -490,6 +490,7 @@ export const DE_SETTINGS: Record<string, string> = {
   "Open the terminal": "Terminal öffnen",
   "Runs: {cmd}": "Führt aus: {cmd}",
   "Get a key": "Schlüssel holen",
+  "link from the agent": "Link vom Agenten",
   "Open the docs · D": "Doku öffnen · D",
   "Open docs": "Doku öffnen",
   "Check the status again · R": "Status erneut prüfen · R",

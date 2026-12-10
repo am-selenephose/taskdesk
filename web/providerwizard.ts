@@ -166,3 +166,14 @@ export function linkProvider(kind: ProviderKind, m: Pick<LoginMethod, 'kind'>): 
 
 /** "Not installed" in a status line (providers.ts, acpprobe.ts notInstalled). */
 export const notInstalled = (status: string | undefined) => /not installed/i.test(status ?? '');
+
+/** The host a "Get a key" link goes to, shown next to it (an agent names its own link: the person sees where it leads
+ *  before a click). Null for anything but https. */
+export function linkHost(url: string | undefined): string | null {
+  try {
+    const u = new URL(url ?? '');
+    return u.protocol === 'https:' ? u.hostname : null;
+  } catch {
+    return null;
+  }
+}
