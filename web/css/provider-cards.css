@@ -23,4 +23,8 @@
 .pcard-form { display: flex; align-items: center; gap: 8px; padding: 10px 12px 10px 46px; }
 .pcard-form input { flex: 1; min-width: 0; }
 .pcard-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; }
-.pcard.server-acct .pcard-pick { cursor: default; }
+.pcard-pick.static { cursor: default; }
+.pcard.faded > .pcard-pick { opacity: 0.55; }
+.pcard-more { padding: 0 14px 12px 46px; }
+.pcard-more .mrow-form { margin: 0; }
+.models-page .pcards { display: flex; flex-direction: column; gap: 8px; }

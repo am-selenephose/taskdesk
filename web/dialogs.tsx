@@ -14,8 +14,9 @@ import type { ReactNode } from 'react';
 import { at, DAY, nextWeekday, suggestWhen } from './when.ts';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { has, helpRowShown, serverCaps, type Caps } from './caps.ts';
-import { NO_PROVIDER, VENDORS, byVendor, providerLimit, providerWins, vendorOf, vendorOrder } from './vendors.ts';
-import { RowMenu, rowMenuOpen, type Item } from './RowMenu.tsx';
+import { NO_PROVIDER, VENDORS, byVendor, providerLimit, providerWins, vendorOf, vendorOrder, type Win } from './vendors.ts';
+import { rowMenuOpen, type Item } from './RowMenu.tsx';
+import { ProviderCard, type KeyHint } from './ProviderCard.tsx';
 import { SetTitle } from './Settings.tsx';
 import { SubscriptionOrder, type OrderHandle } from './SubscriptionOrder.tsx';
 import { englishOf, serverText, uiLocale, t, useT, whenAt } from './i18n.ts';
@@ -307,6 +308,18 @@ export function UsageBars({ usage }: { usage: NonNullable<Account['usage']> }) {
         <Bar label="5 h" w={usage.fiveHour} />
       )}
       <Bar label={tr('Week')} w={usage.sevenDay} />
+    </span>
+  );
+}
+
+/** A provider's usage windows as bars (Antigravity per model group, Codex 5 h and week); nothing when it reports none. */
+export function WinBars({ wins }: { wins: Win[] }) {
+  if (!wins.length) return null;
+  return (
+    <span className="acct-bars">
+      {wins.map((w) => (
+        <Bar key={w.name} label={w.name[0].toUpperCase() + w.name.slice(1)} w={{ pct: w.pct, resetsAt: w.resetsAt }} />
+      ))}
     </span>
   );
 }
@@ -611,17 +624,6 @@ export function AccountSwitch({
     ) : (
       <Badge tone="ok">{tr('Ready')}</Badge>
     );
-  /** The key hints of the card under the keyboard: what ↵, S, Y and ⌫ do on it. The ⋯ menu has the same for the mouse. */
-  const keyHints = (hints: [string, string][]) =>
-    hints.length > 0 && (
-      <span className="pcard-keys">
-        {hints.map(([k, label]) => (
-          <span key={k}>
-            <kbd>{k}</kbd> {label}
-          </span>
-        ))}
-      </span>
-    );
   // The Claude accounts and the other providers as equals (vendors.ts): the providers come first while one of them is
   // ready and no Claude account is; `rows` follows the same order.
   const claudeBlock = () => (
@@ -644,35 +646,44 @@ export function AccountSwitch({
             ? [{ label: tr('Remove'), keys: '⌫', danger: true, confirm: tr('Click again to remove'), run: () => removeAccountNow(a) }]
             : [{ label: tr('Sign in again'), keys: 'S', run: () => signIn(a.email, false) }];
         return (
-          <div key={a.email} className={`pcard ${i === active ? 'on' : ''} ${a.active ? 'current' : ''}`} onMouseEnter={() => setActive(i)}>
-            <button type="button" className="pcard-pick" disabled={!(acctUsable(a) || (a.expired && !server && !a.token)) || !!busy} onClick={() => pickAccount(a)}>
-              {i < 9 ? <kbd>{i + 1}</kbd> : <span className="kbd-space" />}
-              <span className="acct-head">
-                <Logo kind="claude" />
-                <span className="acct-email">{a.email}</span>
+          <ProviderCard
+            key={a.email}
+            num={i}
+            on={i === active}
+            current={a.active}
+            disabled={!(acctUsable(a) || (a.expired && !server && !a.token)) || !!busy}
+            onHover={() => setActive(i)}
+            onPick={() => pickAccount(a)}
+            logo={<Logo kind="claude" />}
+            name={a.email}
+            badges={
+              <>
                 {accountBadge(a)}
                 {busy === a.email && <Badge>{tr('Switching…')}</Badge>}
-                {a.usage && a.source === 'cached' && <span className="acct-checked">{tr('checked {when}', { when: minutesAgo(a.usage.at) })}</span>}
-              </span>
-              {(a.org || a.plan || a.token) && <span className="acct-sub">{[a.org, a.plan, a.token ? tr('added in the app, for tasks only') : ''].filter(Boolean).join(' · ')}</span>}
-              {removing === `acct:${a.email}` ? (
-                <span className="acct-note bad">
-                  {tr('Press ⌫ again to remove this account and its token.')}
-                  {a.active ? ` ${tr("New tasks then use this computer's own login.")}` : ''}
-                </span>
-              ) : a.usage ? (
-                <UsageBars usage={a.usage} />
-              ) : (
-                <span className="acct-note">{a.expired ? (server ? tr('New token: claude setup-token, then /etc/taskdesk/env') : a.token ? tr('No token: remove it and add it again') : tr('↵ sign in again in the browser')) : server ? tr('Usage shows after its first session') : tr('Usage not known yet')}</span>
-              )}
-              {i === active && !server && keyHints(a.token ? [['⌫', tr('remove')]] : [['S', tr('sign in again')]])}
-            </button>
-            {items.length > 0 && (
-              <span className="pcard-menu">
-                <RowMenu menu label={a.email} items={items} />
-              </span>
-            )}
-          </div>
+              </>
+            }
+            aside={a.usage && a.source === 'cached' ? tr('checked {when}', { when: minutesAgo(a.usage.at) }) : undefined}
+            sub={[a.org, a.plan, a.token ? tr('added in the app, for tasks only') : ''].filter(Boolean).join(' · ')}
+            note={
+              removing === `acct:${a.email}`
+                ? `${tr('Press ⌫ again to remove this account and its token.')}${a.active ? ` ${tr("New tasks then use this computer's own login.")}` : ''}`
+                : a.usage
+                  ? undefined
+                  : a.expired
+                    ? server
+                      ? tr('New token: claude setup-token, then /etc/taskdesk/env')
+                      : a.token
+                        ? tr('No token: remove it and add it again')
+                        : tr('↵ sign in again in the browser')
+                    : server
+                      ? tr('Usage shows after its first session')
+                      : tr('Usage not known yet')
+            }
+            noteBad={removing === `acct:${a.email}`}
+            bars={removing !== `acct:${a.email}` && a.usage ? <UsageBars usage={a.usage} /> : undefined}
+            keys={server ? [] : a.token ? [['⌫', tr('remove')]] : [['S', tr('sign in again')]]}
+            items={items}
+          />
         );
       })}
       {canAddAccount && newEmail !== null && (
@@ -746,37 +757,34 @@ export function AccountSwitch({
           return (
             <Fragment key={p.id}>
               {section && <div className="acct-section pcards-vendor">{tr(section)}</div>}
-              <div className={`pcard ${i === active ? 'on' : ''} ${isUse ? 'current' : ''}`} onMouseEnter={() => setActive(i)}>
-                <button type="button" className="pcard-pick" disabled={!!busy} onClick={() => pickProvider(p)}>
-                  {i < 9 ? <kbd>{i + 1}</kbd> : <span className="kbd-space" />}
-                  <span className="acct-head">
-                    <Logo kind={logoKey(p)} />
-                    <span className="acct-email">{p.name}</span>
+              <ProviderCard
+                num={i}
+                on={i === active}
+                current={isUse}
+                disabled={!!busy}
+                onHover={() => setActive(i)}
+                onPick={() => pickProvider(p)}
+                logo={<Logo kind={logoKey(p)} />}
+                name={p.name}
+                badges={
+                  <>
                     {!p.ready ? <Badge tone="bad">{tr('Not ready')}</Badge> : limit ? <Badge tone="bad">{tr('Limited')}{limit.resetsAt ? ` · ${resetText(limit.resetsAt)}` : ''}</Badge> : <Badge tone="ok">{tr('Ready')}</Badge>}
                     {isUse && <Badge tone="now">{tr('New tasks')} · {modelName(models, providers, use!).split(' · ')[0]}</Badge>}
                     {busy === p.id && <Badge>{tr('Switching…')}</Badge>}
-                  </span>
-                  {sub && <span className="acct-sub">{sub}</span>}
-                  <span className={`acct-note ${p.ready ? '' : 'bad'}`}>{removing === p.id ? tr('Press ⌫ again to remove this provider (the key stays in {where}).', { where: isServerMode() ? '/etc/taskdesk/env' : tr('the Keychain') }) : statusLine}</span>
-                  {wins.length > 0 && removing !== p.id && (
-                    <span className="acct-bars">
-                      {wins.map((w) => (
-                        <Bar key={w.name} label={w.name[0].toUpperCase() + w.name.slice(1)} w={{ pct: w.pct, resetsAt: w.resetsAt }} />
-                      ))}
-                    </span>
-                  )}
-                  {i === active &&
-                    keyHints([
-                      ...(p.ready ? [['↵', tr('choose a model')] as [string, string]] : []),
-                      ...(p.loginCommand ? [['S', loginLabel] as [string, string]] : []),
-                      ...(p.key ? [['Y', keyLabel] as [string, string]] : []),
-                      ...(admin ? [['⌫', tr('remove')] as [string, string]] : []),
-                    ])}
-                </button>
-                <span className="pcard-menu">
-                  <RowMenu menu label={p.name} items={items} />
-                </span>
-              </div>
+                  </>
+                }
+                sub={sub}
+                note={removing === p.id ? tr('Press ⌫ again to remove this provider (the key stays in {where}).', { where: isServerMode() ? '/etc/taskdesk/env' : tr('the Keychain') }) : statusLine}
+                noteBad={!p.ready}
+                bars={removing !== p.id && <WinBars wins={wins} />}
+                keys={[
+                  ...(p.ready ? [['↵', tr('choose a model')] as KeyHint] : []),
+                  ...(p.loginCommand ? [['S', loginLabel] as KeyHint] : []),
+                  ...(p.key ? [['Y', keyLabel] as KeyHint] : []),
+                  ...(admin ? [['⌫', tr('remove')] as KeyHint] : []),
+                ]}
+                items={items}
+              />
             </Fragment>
           );
         })}
@@ -844,19 +852,21 @@ export function AccountSwitch({
               <p className="acct-note acct-server-note">{tr("The server has no Claude account for you. Private sessions use this computer's accounts below.")}</p>
             ) : (
               fromServer.accounts.map((a) => (
-                <div key={a.id} className="pcard server-acct" aria-disabled>
-                  <span className="pcard-pick">
-                    <span className="kbd-space" />
-                    <span className="acct-head">
-                      <Logo kind="claude" />
-                      <span className="acct-email">{a.name}</span>
+                <ProviderCard
+                  key={a.id}
+                  className="server-acct"
+                  logo={<Logo kind="claude" />}
+                  name={a.name}
+                  badges={
+                    <>
                       {a.state === 'problem' && <Badge tone="bad" tip={a.problem ?? undefined}>{tr('Not usable')}</Badge>}
                       {a.state === 'limited' && <Badge tone="bad">{tr('Limited')}{a.until ? ` · ${resetText(a.until)}` : ''}</Badge>}
-                    </span>
-                    {a.plan && <span className="acct-sub">{a.plan}</span>}
-                    {a.usage ? <UsageBars usage={a.usage} /> : <span className="acct-note">{tr('Usage shows after its first session')}</span>}
-                  </span>
-                </div>
+                    </>
+                  }
+                  sub={a.plan}
+                  note={a.usage ? undefined : tr('Usage shows after its first session')}
+                  bars={a.usage ? <UsageBars usage={a.usage} /> : undefined}
+                />
               ))
             )}
           </>
