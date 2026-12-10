@@ -8,7 +8,7 @@ import { serverAccountsHere } from '../privatelogin.ts';
 import { DEMO, DEMO_CONNECTIONS, DEMO_LOGIN, allowedOrigin, json, readBody, route } from './router.ts';
 import { providerLimitedUntil, resumeLimited, resumeOnServerAccount } from '../runner.ts';
 import { agentSpec } from '../acpagents.ts';
-import { type Provider, type ProviderStatus, KINDS, addProvider, allModels, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerStatus, removeProvider, updateProvider } from '../providers.ts';
+import { type Provider, type ProviderStatus, KINDS, addProvider, allModels, demoPending, demoSignIn, getProvider, providerCatalog, providerModels, keyCommand, listProviders, providerStatus, removeProvider, updateProvider } from '../providers.ts';
 import { forgetProbe, openAgent } from '../acpprobe.ts';
 import {
   reloginNow,
@@ -317,6 +317,12 @@ export function register(router: Router) {
           return json(res, 400, { error: (e as Error).message });
         }
         return json(res, 200, withLimit(await providerStatus(p, ctx.person), ctx.person));
+      }
+      // The demo (providers.ts demoPending): a sign-in or a key only marks the provider signed in; nothing runs or is kept.
+      if (demoPending(p.id) && (parts[3] === 'login' || parts[3] === 'key')) {
+        demoSignIn(p.id);
+        if (parts[3] === 'key') return json(res, 200, await providerStatus(p, ctx.person));
+        return json(res, 200, { terminalId: openTerminal({ cwd: os.homedir(), command: "echo 'Demo: signed in. Nothing was sent anywhere.'" }) });
       }
       const st = await providerStatus(p, ctx.person);
       try {

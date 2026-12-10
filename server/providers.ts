@@ -307,8 +307,15 @@ export function addProvider(input: { kind: string; name?: string; baseUrl?: stri
     models: (input.models?.map((m) => m.trim()).filter(Boolean) ?? []).length ? input.models!.map((m) => m.trim()).filter(Boolean) : info.models,
   };
   save([...list, p]);
+  if (DEMO) demoFresh.add(p.id);
   return withCustomKey(p);
 }
+
+/** The demo: a provider added while it runs is not signed in until its sign-in ran once (the wizard shows each step);
+ *  the ones there at start stay ready, as before. Nothing real happens: no terminal command, no key stored. */
+const demoFresh = new Set<string>();
+export const demoPending = (id: string) => DEMO && demoFresh.has(id);
+export const demoSignIn = (id: string) => void demoFresh.delete(id);
 
 export function updateProvider(id: string, patch: Partial<Pick<Provider, 'name' | 'baseUrl' | 'key' | 'models' | 'loop' | 'keyless'>>): Provider {
   const list = loadSaved();
@@ -966,6 +973,8 @@ function acpStart(spec: AcpAgentSpec): string | null {
 }
 /** The sign-in commands of a provider here (loginmethods.ts gets them resolved). */
 function commandsOf(p: Provider, spec: AcpAgentSpec | undefined): MethodCommands {
+  // The demo shows every method (its sign-in runs nothing real, routes/accounts.ts).
+  if (DEMO && p.kind !== 'claude') return { codex: '"codex"', agy: "agy -p '/login'", ...(spec ? { acp: [spec.bin, ...spec.login].join(' '), acpStart: [spec.bin, ...spec.args].join(' ') } : {}) };
   if (p.kind === 'claude' && !isServer()) {
     const claude: MethodCommands['claude'] = {};
     for (const m of ['subscription', 'console', 'sso'] as const) {
@@ -997,6 +1006,7 @@ export async function providerStatus(p: Provider, person?: string | null): Promi
   const spec = p.kind === 'acp' ? agentSpec(p.agent) : undefined;
   const docs = spec?.docs ?? KIND_DOCS[p.kind];
   const base = { ...p, engine, caps: ENGINES[engine], editableUrl: !info.fixedUrl, loginMethods: loginMethodsOf(p, place(), commandsOf(p, spec)), ...(docs ? { docs } : {}), ...(signIn ? { signIn } : {}), ...(p.key && KEY_NAME.test(p.key) ? { keyCommand: keyCommand(p.key) } : {}) };
+  if (demoPending(p.id)) return { ...base, ready: false, status: p.kind === 'ollama' || p.kind === 'lmstudio' ? `Not running at ${p.baseUrl ?? info.baseUrl ?? ''}` : p.key && !base.loginMethods.some((m) => m.kind !== 'key') ? `Key missing: ${p.key}` : 'Not signed in' };
   if (DEMO && p.kind === 'acp') return { ...base, ready: true, status: `Signed in · ${acpModelsOf(p, person).length} models` };
   if (DEMO && p.kind !== 'claude') {
     const h = 3_600_000;
@@ -1107,6 +1117,15 @@ export type CatalogEntry = {
   /** Several of it make sense (two OpenRouter keys, two endpoints); one sign-in per person otherwise. */
   multi: boolean;
 };
+/** The agents deploy/acp-agents.json pins with a release day (install-acp-agent.sh installs only these). */
+function pinnedAgents(): Set<string> {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(ROOT, 'deploy/acp-agents.json'), 'utf8')) as { agents?: Record<string, { published?: string | null }> };
+    return new Set(Object.entries(j.agents ?? {}).filter(([, v]) => !!v?.published).map(([k]) => k));
+  } catch {
+    return new Set();
+  }
+}
 /** Every kind and every known ACP agent, with what the wizard needs to offer it. Admin-only parts: `install`. */
 export function providerCatalog(): CatalogEntry[] {
   const server = isServer();
@@ -1126,9 +1145,11 @@ export function providerCatalog(): CatalogEntry[] {
       multi: kind === 'openrouter' || kind === 'anthropic' || kind === 'ollama' || kind === 'lmstudio',
     };
   });
+  const pins = pinnedAgents();
   const agents: CatalogEntry[] = AGENTS.map((a) => {
     const installed = DEMO ? !demoMissing.has(a.id) : !!acpBin(a);
-    return { kind: 'acp' as const, agent: a.id, label: a.label, hint: a.hint, vendor: a.vendor, ...(a.docs ? { docs: a.docs } : {}), installed, ...(!installed && server ? { install: `sudo ${DEPLOY}/scripts/install-acp-agent.sh ${a.id}` } : {}), multi: false };
+    // Only an agent with a pin that has its release day (out 3 days) installs: install-acp-agent.sh refuses the rest.
+    return { kind: 'acp' as const, agent: a.id, label: a.label, hint: a.hint, vendor: a.vendor, ...(a.docs ? { docs: a.docs } : {}), installed, ...(!installed && server && pins.has(a.id) ? { install: `sudo ${DEPLOY}/scripts/install-acp-agent.sh ${a.id}` } : {}), multi: false };
   });
   return [...kinds, ...agents];
 }
