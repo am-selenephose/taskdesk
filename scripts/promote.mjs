@@ -6,13 +6,14 @@
 //                                                         chooses, or a plan with `skip` (a green run, nothing tagged)
 //   release                                              the tag and the GitHub release of the plan
 //   changelog                                            stable only: a branch with CHANGELOG "Unreleased" moved into
-//                                                         the release's section and package.json at the next patch
+//                                                         the release's section and package.json at the next patch (with
+//                                                         its copies ios/project.yml MARKETING_VERSION and android/VERSION)
 // Needs gh (GH_TOKEN); `changelog` runs in a checkout of the branch.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { planBeta, planNightly, planStable, planText, REPO, BRANCH } from './release-gh.mjs'
-import { betaDownloadNotes, nextPatch, releaseChangelog, setPackageVersion } from './release-lib.mjs'
+import { betaDownloadNotes, nextPatch, releaseChangelog, setMarketingVersion, setPackageVersion, versionLabel } from './release-lib.mjs'
 
 const argv = process.argv.slice(2)
 const cmd = argv[0]
@@ -76,7 +77,8 @@ function publish(p) {
   summary(`## Service\n\n${line}`)
 }
 
-const buildLine = (b) => `iPhone build: ${b.ios?.build ?? '-'}. Android: ${b.android ? `${b.android.versionName} (${b.android.versionCode})` : '-'}. Desktop app: ${b.desktop?.tag ?? '-'}.`
+// server/track.ts reads the phone builds back out of this line (buildsOfNotes).
+const buildLine = (b) => `iPhone build: ${b.ios?.build ?? '-'}. Android: ${b.android ? versionLabel(b.android.versionName ?? '?', b.android.versionCode) : '-'}. Desktop app: ${b.desktop?.tag ?? '-'}.`
 
 function release() {
   const p = JSON.parse(readFileSync(planFile, 'utf8'))
@@ -104,15 +106,19 @@ function changelog() {
   const next = nextPatch(p.version)
   writeFileSync('CHANGELOG.md', releaseChangelog(readFileSync('CHANGELOG.md', 'utf8'), p.changelog, p.version, date))
   if (current !== next) writeFileSync('package.json', setPackageVersion(pkg, next))
+  // The phone builds' copies of the version (docs/RELEASING.md, "Version names"): the change to ios/ and android/
+  // starts an iPhone and an Android build of the new version once the pull request is merged.
+  writeFileSync('ios/project.yml', setMarketingVersion(readFileSync('ios/project.yml', 'utf8'), next))
+  writeFileSync('android/VERSION', `${next}\n`)
   const branch = `changelog-v${p.version}`
   const title = `Release ${p.version}: CHANGELOG and version ${next}`
   run('git', ['checkout', '-b', branch])
-  run('git', ['add', 'CHANGELOG.md', 'package.json'])
+  run('git', ['add', 'CHANGELOG.md', 'package.json', 'ios/project.yml', 'android/VERSION'])
   run('git', ['-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com', 'commit', '-m', title])
   run('git', ['push', 'origin', branch])
   // The pull request is opened by a maintainer or the promotion agent: one opened with GITHUB_TOKEN would get no CI runs
   // (and this repository does not let workflows open pull requests).
-  const body = `Moves the CHANGELOG entries of ${p.tag} into their section and sets package.json to ${next}, the next version on ${BRANCH}.`
+  const body = `Moves the CHANGELOG entries of ${p.tag} into their section and sets package.json (and its copies ios/project.yml and android/VERSION) to ${next}, the next version on ${BRANCH}.`
   const open = `gh pr create --repo ${REPO} --base ${BRANCH} --head ${branch} --title '${title}' --body '${body}'`
   console.log(`Pushed ${branch}. Open the pull request:\n${open}`)
   summary(`## CHANGELOG\n\nPushed the branch \`${branch}\`. Open its pull request (CI runs only on one a person or agent opens):\n\n\`\`\`\n${open}\n\`\`\``)

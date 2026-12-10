@@ -4,10 +4,12 @@ name: Android release
 # (docs/maintainers/android.md, "Release (Google Play)"). Every upload goes to internal testing: the edge channel (docs/RELEASING.md,
 # "Channels and promotion"; .github/workflows/promote.yml moves a build on to `beta` or `production`). Runs on every
 # push to master that changes android/ or mesh/, every night as a fallback when android/ or mesh/ changed since the
-# last release (tag `android-v*`), by hand (Actions › Android release › Run workflow, track `internal` by default) or
-# on a tag `android-v<version>` (the tag's version becomes versionName). Version: versionCode = 100 + the run number,
-# versionName = android/VERSION (major.minor, raised by hand) + "." + versionCode; every upload is tagged
-# `android-v<versionName>` and its "What's new" lists the android/ commits since the last tag. Secrets live in the
+# last release (tag `android-b*`, `android-v*` before #1008), or by hand (Actions › Android release › Run workflow,
+# track `internal` by default). Version (docs/RELEASING.md, "Version names"): versionName = package.json's version,
+# the same on every platform (android/VERSION is its copy, so a version change starts a build); versionCode = 100 +
+# the run number, the counter (many builds per version). Every upload is tagged `android-b<versionCode>`, its Play
+# release is named "<versionName> (build <versionCode>)" and its "What's new" lists the android/ commits since the
+# last tag. Secrets live in the
 # environment `play`. The upload signs in to Google without a key: Workload Identity Federation lets this repo's
 # `play` environment act as the Play service account (environment variables PLAY_WIF_PROVIDER and
 # PLAY_SERVICE_ACCOUNT). Without them it still builds the signed AAB as the run's artifact.
@@ -24,7 +26,6 @@ on:
         required: true
   push:
     branches: [master]
-    tags: ['android-v*'] # path filters do not apply to tag pushes
     paths:
       - 'android/**'
       - 'mesh/**'
@@ -35,7 +36,7 @@ on:
     - cron: '17 2 * * *' # every night; skipped when android/ has no change since the last release
 
 permissions:
-  contents: write # the release tag android-v<versionName>
+  contents: write # the build tag android-b<versionCode>
   id-token: write # the GitHub OIDC token Google exchanges for the Play service account
 
 concurrency:
@@ -68,15 +69,16 @@ jobs:
         working-directory: .
         env:
           EVENT: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
-          last=$(git describe --tags --abbrev=0 --match 'android-v*' HEAD 2>/dev/null || true)
+          last=$(git describe --tags --abbrev=0 --match 'android-b*' --match 'android-v*' HEAD 2>/dev/null || true)
           if [ "$EVENT" = schedule ] && [ -n "$last" ] && git diff --quiet "$last" HEAD -- android/ mesh/; then
             echo "::notice::No change in android/ or mesh/ since $last: no release tonight."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "go=true" >> "$GITHUB_OUTPUT"
-          if [ "$REF_TYPE" = tag ]; then name="${REF_NAME#android-v}"; else name="$(tr -d ' \n' < android/VERSION).$VERSION_CODE"; fi
+          # versionName: package.json's version (android/VERSION is its copy and must agree, release-lib.test.mjs).
+          name="$(node -p "require('./package.json').version")"
+          [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::package.json's version is not X.Y.Z: $name"; exit 1; }
+          [ "$(tr -d ' \n' < android/VERSION)" = "$name" ] || echo "::warning::android/VERSION is not package.json's $name; the build uses $name."
           echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
           # Play's "What's new" (at most 500 characters): the android/ commits since the last release.
           mkdir -p "$RUNNER_TEMP/whatsnew"
@@ -165,13 +167,15 @@ jobs:
           mappingFile: android/app/build/outputs/mapping/release/mapping.txt
           track: ${{ inputs.track || 'internal' }}
           status: ${{ inputs.status || 'completed' }}
-          releaseName: ${{ env.VERSION_NAME }}
+          releaseName: ${{ env.VERSION_NAME }} (build ${{ env.VERSION_CODE }})
           whatsNewDirectory: ${{ runner.temp }}/whatsnew
-      - name: Tag the release
-        # Only after a real upload, and not for a run that started from a tag. A tag pushed with GITHUB_TOKEN starts no
-        # new workflow run.
-        if: steps.play.outputs.upload == 'true' && github.ref_type != 'tag' && (inputs.status || 'completed') == 'completed'
+      - name: Tag the build
+        # Only after a real upload. android-b<versionCode>: one tag per build (the versionName is the same for many
+        # builds; scripts/release-gh.mjs reads it from package.json at the tag). A tag pushed with GITHUB_TOKEN starts
+        # no new workflow run.
+        if: steps.play.outputs.upload == 'true' && (inputs.status || 'completed') == 'completed'
         working-directory: .
         run: |
-          git tag "android-v$VERSION_NAME" "$GITHUB_SHA"
-          git push origin "android-v$VERSION_NAME"
+          git tag "android-b$VERSION_CODE" "$GITHUB_SHA"
+          git push origin "android-b$VERSION_CODE"
+          echo "Tagged android-b$VERSION_CODE ($VERSION_NAME) on ${GITHUB_SHA:0:8}." >> "$GITHUB_STEP_SUMMARY"

@@ -1,11 +1,12 @@
 // What the release channels read from GitHub, through `gh api` only (GH_TOKEN or the person's own gh login; no Apple
 // or Google key): tags, commits, check runs, releases, issues. Builds come from the tags the build workflows set
-// (ios-b<build> from testflight.yml, android-v<versionName> from android-release.yml). Used by
+// (ios-b<build> from testflight.yml, android-b<versionCode> from android-release.yml; the older android-v<versionName>
+// tags stay readable). Used by
 // scripts/release-status.mjs and scripts/promote.mjs; the rules themselves are in release-lib.mjs.
 import { execFileSync } from 'node:child_process'
 import {
   betaVersion, buildTags, ciState, compareVersions, hoursSince, isGreen, newestBeta, newestStable, nextBetaNumber,
-  desktopProblem, notesFromCommits, parseVersion, pickBuild, nightlyCi, pickNightly, pickStableBeta, releaseTags, retagAfterStable, unreleasedEntries,
+  desktopProblem, notesFromCommits, versionLabel, parseVersion, pickBuild, nightlyCi, pickNightly, pickStableBeta, releaseTags, retagAfterStable, unreleasedEntries,
 } from './release-lib.mjs'
 
 export const REPO = process.env.GITHUB_REPOSITORY || 'taskdeskdev/taskdesk'
@@ -105,9 +106,20 @@ export async function buildsOn(sha, tags) {
   const d = await pickBuild(desktop, (s) => contains(s, sha))
   return {
     ios: i ? { build: i.build, tag: i.name, sha: i.sha } : null,
-    android: a ? { versionName: a.versionName, versionCode: a.versionCode, tag: a.name, sha: a.sha } : null,
+    android: androidInfo(a),
     desktop: d ? { version: d.version, tag: d.name, sha: d.sha } : null,
   }
+}
+
+/**
+ * An Android build tag as the plan names it: { versionName, versionCode, tag, sha }. An android-b<versionCode> tag has
+ * no versionName: it is package.json's version on the build's commit (android-release.yml builds with it).
+ */
+export function androidInfo(a) {
+  if (!a) return null
+  let versionName = a.versionName
+  if (!versionName) { try { versionName = pkgVersionAt(a.sha) ?? null } catch { versionName = null } }
+  return { versionName, versionCode: a.versionCode, tag: a.name, sha: a.sha }
 }
 
 /**
@@ -223,7 +235,7 @@ export async function planBeta({ commit, olderDesktop = false } = {}) {
   const commits = commitsBetween(lastSha ?? newestStableSha(tags, names), target.sha)
   const builds = await buildsOn(target.sha, tags)
   if (!builds.ios) warnings.push('No iPhone build (ios-b* tag) on or before this commit: the iPhone step skips.')
-  if (!builds.android) warnings.push('No Android build (android-v* tag) on or before this commit: the Android step skips.')
+  if (!builds.android) warnings.push('No Android build (android-b* tag) on or before this commit: the Android step skips.')
   if (!builds.desktop) warnings.push('No desktop build (desktop-v* tag) on or before this commit: the desktop step skips.')
   checkDesktop(builds, target.sha, olderDesktop)
   if (builds.desktop && builds.desktop.sha !== target.sha) warnings.push(`older_desktop: the desktop build ${builds.desktop.tag} is from ${builds.desktop.sha.slice(0, 8)}, before this commit.`)
@@ -297,7 +309,7 @@ export function planText(p, dryRun) {
   out.push(`Service installs on the ${p.to} channel: tag ${p.tag}${p.prerelease ? ' (GitHub pre-release)' : ' (GitHub release, Latest)'}.`)
   out.push(p.ios ? `iPhone: build ${p.ios.build} (${p.ios.tag}) → ${p.to === 'beta' ? 'TestFlight group "Public Beta" + beta review' : 'the App Store (skipped while the app is not on the App Store yet)'}`
     : 'iPhone: no build on this commit, skipped.')
-  out.push(p.android ? `Android: ${p.android.versionName} (versionCode ${p.android.versionCode}) → Play track ${p.to === 'beta' ? 'beta (open testing)' : 'production'}`
+  out.push(p.android ? `Android: ${versionLabel(p.android.versionName ?? '?', p.android.versionCode)} (${p.android.tag}) → Play track ${p.to === 'beta' ? 'beta (open testing)' : 'production'}`
     : 'Android: no build on this commit, skipped.')
   out.push(p.desktop ? `Desktop app: ${p.desktop.tag} → the ${p.to} channel (desktop-${p.to})${p.to === 'stable' ? ', the download links and the apt/dnf repositories' : ''}`
     : 'Desktop app: no build on this commit, skipped.')

@@ -61,10 +61,15 @@ export function nextBetaNumber(tags, version) {
 export const iosBuildOf = (tag) => { const m = /^ios-b(\d+)$/.exec(tag); return m ? +m[1] : null }
 
 /**
- * "android-v1.0.149" → { versionName: "1.0.149", versionCode: 149 }: android-release.yml names a build
- * android/VERSION + "." + versionCode. null for other tags.
+ * An Android build's tag → { versionName, versionCode }; null for other tags. android-release.yml tags every upload
+ * `android-b<versionCode>` (versionName is package.json's version at that commit, the same for many builds, so it
+ * is not in the tag: versionName null, release-gh.mjs reads it from the commit). Builds before it were tagged
+ * `android-v<versionName>` with versionName android/VERSION (major.minor) + "." + versionCode ("android-v1.0.149"):
+ * still read, for the history.
  */
 export function androidBuildOf(tag) {
+  const b = /^android-b(\d+)$/.exec(tag)
+  if (b) return { versionName: null, versionCode: +b[1] }
   const m = /^android-v((?:\d+\.)*(\d+))$/.exec(tag)
   return m ? { versionName: m[1], versionCode: +m[2] } : null
 }
@@ -171,6 +176,24 @@ export function releaseChangelog(md, released, version, date) {
   return out.join('\n').replace(/\n{3,}/g, '\n\n')
 }
 
+/**
+ * How every app shows its version to a person: the Taskdesk version (package.json, the same on the server, the
+ * desktop app, the iPhone and Android) and the build that counts up per platform: "0.3.3 (build 195)". Without a
+ * build only the version. The phone apps word it the same way (tr "{version} (build {build})").
+ */
+export const versionLabel = (version, build) => (build === null || build === undefined || build === '' ? String(version) : `${version} (build ${build})`)
+
+/**
+ * The copies of package.json's version the phone builds start from (docs/RELEASING.md, "Version names"): ios/project.yml
+ * MARKETING_VERSION and android/VERSION. They must say the same as package.json (release-lib.test.mjs checks it); a
+ * version change touches ios/ and android/, so it starts a new iPhone and Android build of that version.
+ */
+export function setMarketingVersion(yml, version) {
+  if (!/^(\s*)MARKETING_VERSION:\s*"[^"]*"/m.test(yml)) throw new Error('ios/project.yml has no MARKETING_VERSION.')
+  return yml.replace(/^(\s*)MARKETING_VERSION:\s*"[^"]*"/m, `$1MARKETING_VERSION: "${version}"`)
+}
+export const marketingVersionOf = (yml) => /^\s*MARKETING_VERSION:\s*"([^"]*)"/m.exec(yml)?.[1] ?? null
+
 /** package.json's text with another "version", nothing else touched. */
 export function setPackageVersion(text, version) {
   if (!/"version":\s*"[^"]*"/.test(text)) throw new Error('package.json has no "version".')
@@ -188,7 +211,7 @@ export function statusText(s) {
   const ch = (name, c) => {
     if (!c) { out.push(`${name}: none yet`); return }
     const ios = c.ios ? `iPhone ${c.ios.build}` : 'iPhone -'
-    const android = c.android ? `Android ${c.android.versionName} (${c.android.versionCode})` : 'Android -'
+    const android = c.android ? `Android ${versionLabel(c.android.versionName ?? '?', c.android.versionCode)}` : 'Android -'
     const desktop = c.desktop ? `desktop ${c.desktop.version}` : 'desktop -'
     out.push(`${name}: ${c.tag ?? c.sha.slice(0, 8)} ${c.sha.slice(0, 8)} ${c.date?.slice(0, 16).replace('T', ' ') ?? ''}${c.hours !== null && c.hours !== undefined ? ` (${c.hours} h ago)` : ''} · ${ios} · ${android} · ${desktop}`)
   }

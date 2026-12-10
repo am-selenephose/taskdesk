@@ -6,8 +6,47 @@ Taskdesk is developed here, in the public repository (`taskdeskdev/taskdesk`): e
 
 - Semantic versions, tagged `vX.Y.Z` on `master` (`v0.3.0`, `v0.3.1`). No pre-release tags on the stable channel (`v0.4.0-rc1` is ignored by updates).
 - While Taskdesk is `0.x`, a minor version (`0.3` → `0.4`) may change setup steps or data; a patch version (`0.3.0` → `0.3.1`) only fixes things.
-- `version` in `package.json` is the version; `MARKETING_VERSION` in `ios/project.yml` follows it when the iPhone app changed.
+- `version` in `package.json` is the version, for every platform (below, "Version names").
 - [CHANGELOG.md](../CHANGELOG.md): every release gets a section with what changed for the person who uses Taskdesk. Changes that are merged but not released go under "Unreleased".
+
+## Version names
+
+Every platform shows the same version name, `version` of `package.json` (`X.Y.Z`, e.g. `0.3.3`), so a person sees at a
+glance that the server, the desktop app, the iPhone and Android run the same Taskdesk. Many builds per version are fine:
+each platform has a build number that only counts up, and the apps show both, "0.3.3 (build 195)" (the server: "0.3.3 ·
+<commit>"). Not date-based. After a stable release `promote.mjs changelog` sets `package.json` to the next patch, so
+edge builds carry the upcoming version.
+
+| Platform | Version name (what a person sees) | Build (the counter) | Build tag |
+| --- | --- | --- | --- |
+| Service (Mac, server) | `package.json` (`GET /api/version` `version`, `server/serverversion.ts`) | the commit | `vX.Y.Z`, `vX.Y.Z-beta.N` |
+| iPhone | `CFBundleShortVersionString` = `MARKETING_VERSION`, set from `package.json` by `testflight.yml` | `CFBundleVersion` = 2000 + run number | `ios-b<build>` |
+| Android | `versionName` = `package.json` (`android-release.yml`) | `versionCode` = 100 + run number | `android-b<versionCode>` |
+| Desktop app | `package.json`, written into the app's own `package.json` as `taskdesk.version` (`build-desktop.mjs`, `electron/appversion.cjs`): About, Settings › Care › Version, the release title "Taskdesk desktop 0.3.3 (build 195)", the update menu and panel | the run number of `desktop-release.yml` | `desktop-v<major.minor>.<run>` |
+
+- **Copies that start the phone builds.** `ios/project.yml` `MARKETING_VERSION` and `android/VERSION` hold the same
+  `X.Y.Z` as `package.json` (`release-lib.test.mjs` fails when they differ; `promote.mjs changelog` raises all three).
+  A version change therefore touches `ios/` and `android/` and starts an iPhone and an Android build of the new version;
+  the desktop app's fingerprint includes `package.json`, so it gets a new build too. The workflows still read the
+  version from `package.json` itself.
+- **iPhone and the App Store.** The App Store version string must be the build's own `CFBundleShortVersionString`, and
+  App Store Connect refuses an upload whose version is not higher than the last approved App Store version. So the App
+  Store version is named after `package.json` through the build: `appstore-release.mjs` (stable) gets `RELEASE_VERSION`
+  and refuses a build of another version before it changes anything. Keep the window between an App Store approval of
+  `X.Y.Z` and the merge of the "next version" pull request short: iPhone uploads of `X.Y.Z` fail in it.
+- **Android tags.** One `versionName` has many builds, so the tag is the build: `android-b<versionCode>` (the Play
+  release is named "<versionName> (build <versionCode>)"). The tags before it, `android-v<versionName>` with
+  `versionName` = `1.0.<versionCode>`, stay readable (`androidBuildOf` in `release-lib.mjs`); `release-gh.mjs` reads an
+  `android-b` build's `versionName` from `package.json` at its commit.
+- **Desktop: the technical version stays.** The updaters compare a version of their own, and it must only grow from
+  build to build and above what is installed (`desktop-v0.3.94` when this started): Squirrel.Mac compares the running
+  version with the feed's `currentRelease` by `NSNumericSearch` and does not go down (SQRLUpdater.m); Squirrel.Windows
+  orders packages by NuGet's `SemanticVersion` (`ReleaseEntry.cs`); the AppImage and the update check of every
+  platform order `desktop-vX.Y.Z` tags as numbers (`electron/updater.cjs`, `newer`); apt and dnf compare the package
+  version (`dpkg --compare-versions`, `rpmvercmp`). Any version that starts with `0.3.3` sorts below `0.3.94` in all of
+  them, and a build suffix after `0.3.3` would sort below `0.3.3` itself (SemVer pre-release) or past the next patch
+  in some of them, so the technical version stays `major.minor.<run>` and the app shows `X.Y.Z (build <run>)`. The
+  package's own number still shows where the system shows it: Finder's Get Info, Windows' installed apps, `apt`/`dnf`.
 
 ## Update channels
 
@@ -28,7 +67,7 @@ The channel is read from `TASKDESK_UPDATE_CHANNEL`, else the channel file (`~/.t
 Server, desktop app and phone app belong on the same channel: SERVER = DESKTOP = MOBILE. The server's channel is the track.
 
 - **Desktop app.** Settings › Care (a server: Server updates) switches the server and this desktop app together, never one alone (`askSrvUpdate` in `web/App.tsx`, the app's `setUpdateChannel` in `electron/preload.cjs`). A desktop app on another channel than its server takes the server's by itself; if the two still differ (an older app, `TASKDESK_UPDATE_CHANNEL` set), Server updates shows a warning with a "Match the server" button (`trackWarning` in `web/care.ts`).
-- **Phone apps.** The channel of a phone is the store it came from, so the phone only checks: it sends its platform and build to `GET /api/track` and the server (`server/track.ts`, tested) says whether that build can be on the server's channel. The builds of the channels come from the notes of the releases ("iPhone build: n. Android: x (n)."); a build up to the stable one is stable, above it up to the beta's is beta, above that edge. On a mismatch Settings › Server shows a warning with: switch the server and the desktop app to the phone's channel (an admin), and the way to move the phone: the store (stable), the public TestFlight or Play opt-in page (beta), or asking us for an invitation to the internal test (edge: the Discussions, or a mail when `TASKDESK_INVITE_MAIL` names an address). The iPhone reports `testflight` when it has a sandbox receipt, which rules out stable; the iPhone's App Store link is `TASKDESK_APP_STORE_URL` until the app is on the App Store. Tests `server/track.test.ts`.
+- **Phone apps.** The channel of a phone is the store it came from, so the phone only checks: it sends its platform and build to `GET /api/track` and the server (`server/track.ts`, tested) says whether that build can be on the server's channel. The builds of the channels come from the notes of the releases ("iPhone build: n. Android: X.Y.Z (build n)."; before #1008 "Android: x (n)."); a build up to the stable one is stable, above it up to the beta's is beta, above that edge. On a mismatch Settings › Server shows a warning with: switch the server and the desktop app to the phone's channel (an admin), and the way to move the phone: the store (stable), the public TestFlight or Play opt-in page (beta), or asking us for an invitation to the internal test (edge: the Discussions, or a mail when `TASKDESK_INVITE_MAIL` names an address). The iPhone reports `testflight` when it has a sandbox receipt, which rules out stable; the iPhone's App Store link is `TASKDESK_APP_STORE_URL` until the app is on the App Store. Tests `server/track.test.ts`.
 
 ## Channels and promotion
 
@@ -36,13 +75,13 @@ Three release channels with the same names on every platform. A build starts on 
 
 | Channel | Service (Mac, server) | iPhone | Android | Desktop app (Mac, Windows, Linux) |
 | --- | --- | --- | --- | --- |
-| `edge` | every merge to `master` | every build (`testflight.yml`, tag `ios-b<build>`) in the internal TestFlight group "Team" | every build (`android-release.yml`, tag `android-v<versionName>`) on Play internal testing | every build (`desktop-release.yml`, tag `desktop-v<version>`) |
+| `edge` | every merge to `master` | every build (`testflight.yml`, tag `ios-b<build>`) in the internal TestFlight group "Team" | every build (`android-release.yml`, tag `android-b<versionCode>`; `android-v<versionName>` before #1008) on Play internal testing | every build (`desktop-release.yml`, tag `desktop-v<version>`) |
 | `beta` | tag `vX.Y.Z-beta.N` | the external TestFlight group "Public Beta" (public link https://testflight.apple.com/join/5MjGPRa6), after Apple's beta review | Play open testing, track `beta` (opt in: https://play.google.com/apps/testing/dev.taskdesk.mobile), after Google's review | the pointer release `desktop-beta` |
 | `stable` | tag `vX.Y.Z` | the App Store | Play production | the pointer release `desktop-stable`, the download links (release `desktop`) and the apt/dnf repositories |
 
 Who is on which channel: `edge` is the maintainers (their installs follow every merge; the Apple team members are in "Team", the Play internal testers list holds the maintainers). `beta` is a small group of people who use Taskdesk every day plus anyone who opts in (the public TestFlight link, Play's opt-in page, an install set to the beta channel). `stable` is everyone else and every new install.
 
-**What a channel has now:** `node scripts/release-status.mjs` (GitHub only, through `gh`; no Apple or Google key) prints JSON and a short text: per channel the commit, tag, date and the iPhone build and Android versionCode on it (read from the `ios-b*` and `android-v*` tags), the commits between edge → beta and beta → stable, the beta candidate and its CI state, the stable candidate (the beta the next train takes, or why none), the hours since the last beta and stable, and the open issues labelled `bug` opened since the last beta. A commit's CI state is its own required checks, or, when `master`'s run was cancelled by the next merge, the required checks of the pull request it came from.
+**What a channel has now:** `node scripts/release-status.mjs` (GitHub only, through `gh`; no Apple or Google key) prints JSON and a short text: per channel the commit, tag, date and the iPhone build and Android versionCode on it (read from the `ios-b*` and `android-b*` tags, `android-v*` before), the commits between edge → beta and beta → stable, the beta candidate and its CI state, the stable candidate (the beta the next train takes, or why none), the hours since the last beta and stable, and the open issues labelled `bug` opened since the last beta. A commit's CI state is its own required checks, or, when `master`'s run was cancelled by the next merge, the required checks of the pull request it came from.
 
 **Nightly beta: edge → beta every night at 04:00 (Europe/Berlin).** `promote.yml` promotes by itself on its schedule, without a person or agent. Actions cron is UTC and Berlin has summer time, so the workflow is scheduled at 02:17 and 03:17 UTC (off the full hour, when GitHub's schedules are busiest), and its first step (Gate) lets only the run go on whose cron line is 04:xx in Berlin at that moment (`nightlyHour` in `release-lib.mjs`: the cron line decides, not the clock, so a run GitHub starts late still counts). Gates (`pickNightly`):
 
@@ -102,8 +141,8 @@ A stable release is made by promotion (above). By hand, without the workflow:
 ## The desktop app (Mac, Windows, Linux)
 
 The desktop app for macOS, Windows and Linux is built by CI without a person and moves through the same channels as
-everything else. `.github/workflows/desktop-release.yml` publishes `desktop-v<major.minor of package.json>.<run number>`
-whenever the app changed on `master` (electron/, the icons, the build and packaging scripts, the Electron version, the
+everything else. `.github/workflows/desktop-release.yml` publishes `desktop-v<major.minor of package.json>.<run number>`, titled
+"Taskdesk desktop <package.json version> (build <run number>)" (above, "Version names"), whenever the app changed on `master` (electron/, the icons, the build and packaging scripts, the Electron version, the
 service the Mac and Linux apps carry), never marked "Latest" (that stays the service's `vX.Y.Z`). One release carries
 every platform: the macOS `Taskdesk-arm64.dmg` and `Taskdesk-x64.dmg` with each one's zip and feed (`Taskdesk-darwin-<arch>.zip`,
 `RELEASES-darwin-<arch>.json`), and until 2027-03-09 the bridge `Taskdesk-darwin-universal.zip` + `RELEASES.json` (below); the Windows

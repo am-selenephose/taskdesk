@@ -18,7 +18,7 @@ name: Promote
 # builds (or `commit`) gets the tag
 # v<version>-beta.<N> and a GitHub pre-release with the commits since the last beta; the newest iPhone build on or
 # before it (tag ios-b<build>) goes to the TestFlight group "Public Beta" + Apple's beta review; the newest Android build
-# on or before it (tag android-v<versionName>) becomes the Play track `beta` (open testing); the desktop build of
+# on or before it (tag android-b<versionCode>; android-v<versionName> before #1008) becomes the Play track `beta` (open testing); the desktop build of
 # that commit (tag desktop-v<version>, with its macOS files; an older one only with older_desktop) goes on the
 # desktop's beta channel (desktop-channel.yml).
 # stable (none while a `regression` issue is open): the newest beta that is at least 72 h old (or the beta on `commit`)
@@ -179,6 +179,8 @@ jobs:
           ASC_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID || vars.IOS_BUNDLE_ID }}
           BUILD: ${{ needs.plan.outputs.ios_build }}
           TO: ${{ needs.plan.outputs.to }}
+          # Stable: the App Store version must be the release's version (appstore-release.mjs refuses another build).
+          RELEASE_VERSION: ${{ needs.plan.outputs.version }}
           RETRY: ${{ needs.plan.outputs.skip == 'true' && '1' || '' }}
         run: |
           printf '%s' "$ASC_KEY_P8_B64" | base64 --decode > "$RUNNER_TEMP/key.p8"
