@@ -8,7 +8,8 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 're
 import { record } from './undo.ts';
 import { api, logoKey, signsIn, urlEditable, type Model, type ProviderKind, type ProviderStatus, type RouteMode, type TeamAccount, type Use } from './api.ts';
 import { SubscriptionOrder, type OrderHandle } from './SubscriptionOrder.tsx';
-import { AddProvider, KIND_INFO, resetText } from './dialogs.tsx';
+import { KIND_INFO, resetText } from './dialogs.tsx';
+import { ProviderWizard } from './ProviderWizard.tsx';
 import { Logo } from './Logo.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { AUTO_PICK, isAutoPick, modelName, modelsUseRev, refreshModels, seedModels, setCachedUse, useModels } from './Models.tsx';
@@ -18,7 +19,7 @@ import { CloseButton, Surface } from './surface.tsx';
 import { RowMenu, type Item } from './RowMenu.tsx';
 import { t, useT } from './i18n.ts';
 import { NO_PROVIDER, byVendor, fullest, providerGroups, providerLimit, vendorOrder, type Section, type Win } from './vendors.ts';
-import { Badge, Button, Menu, MenuSep, Notice, Progress, Segmented } from "./ui.tsx";
+import { Badge, Button, Notice, Progress, Segmented } from "./ui.tsx";
 
 /** Automatic's modes (server/modelroute.ts, RouteMode). */
 const ROUTE_MODE_INFO: Record<RouteMode, { label: string; tip: string }> = {
@@ -126,8 +127,7 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   const [sharing, setSharing] = useState<string | null>(null);
   const [capFor, setCapFor] = useState<string | null>(null);
   const [adding, setAdding] = useState<{ again?: TeamAccount } | null>(null);
-  const [addKind, setAddKind] = useState<ProviderKind | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
+  const [addKind, setAddKind] = useState<ProviderKind | 'any' | null>(null);
   const [picker, setPicker] = useState(false);
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [keyValue, setKeyValue] = useState('');
@@ -136,7 +136,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   const [mode, setMode] = useState<RouteMode>('balanced');
   const admin = amAdmin();
   const me = myId();
-  const addRef = useRef<HTMLSpanElement>(null);
   const orderRef = useRef<OrderHandle>(null);
 
   const loadProviders = useCallback(() => {
@@ -176,12 +175,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     });
     api.saveSettings({ routeMode: m }).then(() => onSaved(tr('Automatic: {mode}.', { mode: tr(ROUTE_MODE_INFO[m].label) })), (e) => (setMode(was), fail(e)));
   };
-  useEffect(() => {
-    if (!addOpen) return;
-    const off = (e: MouseEvent) => !addRef.current?.contains(e.target as Node) && setAddOpen(false);
-    document.addEventListener('mousedown', off);
-    return () => document.removeEventListener('mousedown', off);
-  }, [addOpen]);
 
   const usable = sortByRank((accounts ?? []).filter((a) => a.mayUse));
   const notShared = (accounts ?? []).filter((a) => !a.mayUse);
@@ -191,11 +184,6 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   const sections: Shown[] = vendorOrder([
     ...((accounts ?? []).length ? [{ id: 'claude' as const, label: 'Claude', ready: usable.length > 0, list: [] }] : []),
     ...byVendor(others).map(({ vendor, providers: list }) => ({ id: vendor.id, label: tr(vendor.label), ready: list.some((p) => p.ready), list })),
-  ]);
-  // The Add list: Claude among the vendors, by name.
-  const addSections = vendorOrder([
-    { id: 'claude' as const, label: 'Claude', ready: false, kinds: [] as typeof KIND_INFO },
-    ...byVendor(KIND_INFO).map(({ vendor, providers: kinds }) => ({ id: vendor.id, label: vendor.label, ready: false, kinds })),
   ]);
   const current = use ?? cached.use;
   const fail = (e: unknown) => setError((e as Error).message);
@@ -260,8 +248,8 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
     if (adding || addKind) return false;
     if (e.key === 'Escape') return (typing() ? (document.activeElement as HTMLElement).blur() : onClose(), true);
     if (typing()) return false;
-    // A (and N, its old key for a provider) opens the one Add list.
-    if (e.key === 'a' || e.key === 'n') return (setAddOpen(true), true);
+    // A (and N, its old key for a provider) opens the add-provider wizard (Claude among the others).
+    if (e.key === 'a' || e.key === 'n') return (setAddKind('any'), true);
     if (e.key === 'm') return (setPicker(true), true);
     if (e.key === 'o') return (orderRef.current?.toggle(), true);
     if (e.key === 'r') return (load(true), true);
@@ -424,31 +412,9 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
         <button type="button" className={`btn sm ghost ${loading ? 'busy' : ''}`} onClick={() => !loading && load(true)} data-tip={tr('Check the usage again · R')}>
           {loading ? <span className="spin sm" /> : <I.refresh />} {tr('Refresh')}
         </button>
-        <span className="rowmenu" ref={addRef}>
-          <Button variant="primary" size="sm" aria-haspopup="menu" aria-expanded={addOpen} onClick={() => setAddOpen((o) => !o)} tip={tr('Add an AI provider · A')}>
-            <I.plus /> {tr('Add')}
-          </Button>
-          {addOpen && (
-            <Menu as="span" className="rowmenu-list">
-              {addSections.map((sec, i) => (
-                <span key={sec.id} className="menu-group">
-                  {i > 0 && <MenuSep />}
-                  {sec.id === 'claude' ? (
-                    <button type="button" role="menuitem" onClick={() => (setAddOpen(false), setAdding({}))}>
-                      <Logo kind="claude" size={14} /> {tr('Claude account')}
-                    </button>
-                  ) : (
-                    sec.kinds.map((k) => (
-                      <button key={k.kind} type="button" role="menuitem" onClick={() => (setAddOpen(false), setAddKind(k.kind))}>
-                        <Logo kind={k.kind} size={14} /> {tr(k.label)}
-                      </button>
-                    ))
-                  )}
-                </span>
-              ))}
-            </Menu>
-          )}
-        </span>
+        <Button variant="primary" size="sm" onClick={() => setAddKind('any')} tip={tr('Add an AI provider or agent · A')}>
+          <I.plus /> {tr('Add')}
+        </Button>
       </div>
 
       <div className="mrow mrow-default">
@@ -525,16 +491,13 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
 
 
       {addKind && (
-        <AddProvider
-          initialKind={addKind}
-          onClose={() => setAddKind(null)}
-          onAdded={(p) => {
+        <ProviderWizard
+          initialKind={addKind === 'any' ? undefined : addKind}
+          onClose={() => {
             setAddKind(null);
             providersChanged();
-            // The next step at once: the sign-in with the person's own subscription, else their own key.
-            if (!p.ready && onSignIn && p.loginCommand && signsIn(p)) signIn(p);
-            else if (!p.ready && p.key) (setKeyFor(p.id), setKeyValue(''));
           }}
+          onAdded={providersChanged}
         />
       )}
 

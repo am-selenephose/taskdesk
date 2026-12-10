@@ -1,8 +1,9 @@
 import { keyText, modKey } from './keys.ts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Logo } from './Logo.tsx';
+import { ProviderWizard } from './ProviderWizard.tsx';
 import { I } from './icons.tsx';
-import { Badge, Button, Card, Empty, InfoTip, Notice, Progress } from './ui.tsx';
+import { Badge, Button, Empty, InfoTip, Notice, Progress } from './ui.tsx';
 import { api, logoKey, signsIn, type Account, type Model, type ProviderKind, type ProviderStatus, type ServerAccount, type Task, type Use, type UsageWindow } from './api.ts';
 import { record, recordCant } from './undo.ts';
 import { ModelPicker } from './ModelPicker.tsx';
@@ -14,7 +15,6 @@ import { at, DAY, nextWeekday, suggestWhen } from './when.ts';
 import { CloseButton, Surface, keyAway } from './surface.tsx';
 import { has, helpRowShown, serverCaps, type Caps } from './caps.ts';
 import { VENDORS, byVendor, providerLimit, providerWins, vendorOf, vendorOrder } from './vendors.ts';
-import { isTyping } from './typing.ts';
 import { SubscriptionOrder, type OrderHandle } from './SubscriptionOrder.tsx';
 import { englishOf, serverText, uiLocale, t, useT, whenAt } from './i18n.ts';
 
@@ -191,6 +191,14 @@ export function Help({ onClose, server = false, caps: given, whatsapp = false }:
     ['← / →  (Usage, month)', 'Month before / after'],
     ['T  (Usage, month)', 'Back to this month'],
     ...(server ? ([['I  (Behavior, on a server)', 'Install local speech to text (admins)']] as [string, string][]) : []),
+    ['A  (AI models)', 'Add a provider or coding agent: step by step, then sign in'],
+    ['/  (Add a provider)', 'Search providers and agents'],
+    ['M  (Add a provider)', 'Show more: every coding agent (ACP)'],
+    ['1 – 9  (Add a provider)', 'Pick a provider; on Sign in: a sign-in method'],
+    ['↵  (Add a provider)', 'Next step, start the sign-in, save the key'],
+    ['D  (Add a provider, Sign in)', 'Open the provider\'s docs'],
+    ['R  (Add a provider, Sign in)', 'Check the status again'],
+    ['T  (Add a provider, Sign in)', 'Show or hide the sign-in terminal'],
     ['N  (Passwords)', 'New vault'],
     ['I  (Passwords)', 'Import passwords from another password manager'],
     ['R  (Passwords, a vault open)', 'Rename the vault'],
@@ -572,16 +580,12 @@ export function AccountSwitch({
 
   if (adding)
     return (
-      <AddProvider
-        onClose={() => setAdding(false)}
-        onAdded={(p) => {
+      <ProviderWizard
+        onClose={() => {
           setAdding(false);
           loadProviders();
-          setActive((accounts?.length ?? 0) + others.length);
-          // The next step right away: the key or the ChatGPT sign-in.
-          if (!p.ready && signsIn(p) && p.loginCommand) terminal(p, 'login');
-          else if (!p.ready && p.key) terminal(p, 'key');
         }}
+        onAdded={() => loadProviders()}
       />
     );
 
@@ -915,125 +919,6 @@ export function AccountSwitch({
           </div>
         )}
     </Surface>
-  );
-}
-
-/** Add a provider: kind, then name, address and key name. The key itself goes into the Keychain in a terminal, never here. */
-export function AddProvider({ onClose, onAdded, initialKind = 'openrouter' }: { onClose: () => void; onAdded: (p: ProviderStatus) => void; initialKind?: ProviderKind }) {
-  const tr = useT();
-  const [kind, setKind] = useState<ProviderKind>(initialKind);
-  const info = KIND_INFO.find((k) => k.kind === kind)!;
-  const [name, setName] = useState('');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [key, setKey] = useState('');
-  const [keyless, setKeyless] = useState(false);
-  const [models, setModels] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    setBaseUrl(info.baseUrl ?? '');
-    setKey(info.key ?? '');
-    setKeyless(false);
-    setName('');
-  }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const submit = () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    api
-      .addProvider({
-        kind,
-        name: name.trim() || undefined,
-        baseUrl: kind === 'openrouter' || kind === 'codex' || kind === 'antigravity' ? undefined : baseUrl.trim(),
-        ...(kind === 'anthropic' && keyless ? { keyless: true } : { key: key.trim() || undefined }),
-        models: models.split(/[\s,]+/).filter(Boolean),
-      })
-      .then(onAdded)
-      .catch((e) => {
-        setError((e as Error).message);
-        setBusy(false);
-      });
-  };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (keyAway()) return;
-      const inField = isTyping(e);
-      if (e.key === 'Escape') onClose();
-      else if (e.key === 'Enter' && !e.shiftKey) submit();
-      else if (!inField && !e.metaKey && !e.ctrlKey && /^[1-6]$/.test(e.key)) setKind(KIND_INFO[Number(e.key) - 1].kind);
-      else return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  });
-
-  const showUrl = kind === 'ollama' || kind === 'lmstudio' || kind === 'anthropic';
-  return (
-    <div className="scrim" onMouseDown={onClose}>
-      <div className="dialog acct-dialog" onMouseDown={(e) => e.stopPropagation()}>
-        <h2>{tr('Add a provider')}</h2>
-        <p className="dialog-lede">{tr('Tasks on it keep everything: questions, done reports, schedules, the orchestrator.')} {isServerMode() ? tr('Keys stay in /etc/taskdesk/env on the server (TASKDESK_SECRET_<NAME>).') : tr('Keys stay in the macOS Keychain.')}</p>
-        <div className="kind-grid" role="radiogroup" aria-label={tr('Provider')}>
-          {KIND_INFO.map((k, i) => (
-            <Card key={k.kind} size="sm" selected={k.kind === kind} className="kind-card" role="radio" aria-checked={k.kind === kind} onClick={() => setKind(k.kind)}>
-              <kbd>{i + 1}</kbd>
-              <Logo kind={k.kind} size={18} />
-              <span className="kind-name">{tr(k.label)}</span>
-            </Card>
-          ))}
-        </div>
-        <p className="acct-note">{tr(info.hint)}</p>
-        <div className="fields">
-          <label>
-            {tr('Name')}
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr(info.label)} spellCheck={false} />
-          </label>
-          {(info.key || kind === 'anthropic') && !(kind === 'anthropic' && keyless) && (
-            <label>
-              {isServerMode() ? tr('Key name') : tr('Key name in the Keychain')}{info.keyOptional ? ` ${tr('(optional)')}` : ''}
-              <input value={key} onChange={(e) => setKey(e.target.value.toUpperCase())} placeholder={kind === 'anthropic' ? 'MY_GATEWAY_KEY' /* i18n-ignore */ : info.key} spellCheck={false} />
-            </label>
-          )}
-        </div>
-        {/* A custom endpoint on the internet gets a key name by itself (issue #874); "No key" is for a keyless gateway. */}
-        {kind === 'anthropic' && (
-          <div className="acct-opts">
-            <label>
-              <input type="checkbox" checked={keyless} onChange={(e) => setKeyless(e.target.checked)} /> {tr('No key (keyless server)')}
-            </label>
-          </div>
-        )}
-        {showUrl && (
-          <div className="fields">
-            <label>
-              {tr('Address')}
-              <input autoFocus={kind === 'anthropic'} value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://…" spellCheck={false} />
-            </label>
-          </div>
-        )}
-        {kind !== 'codex' && kind !== 'antigravity' && (
-          <div className="fields">
-            <label>
-              {kind === 'ollama' || kind === 'lmstudio' ? tr('Favourite models (optional, space-separated; installed models show by themselves)') : tr('Favourite models (optional, space-separated; you can also type any id in the model picker)')}
-              <input value={models} onChange={(e) => setModels(e.target.value)} placeholder={/* i18n-ignore */ kind === 'openrouter' ? 'qwen/qwen3-coder moonshotai/kimi-k2' : kind === 'anthropic' ? 'model-id' : kind === 'lmstudio' ? 'qwen/qwen3-8b' : 'qwen3:8b'} spellCheck={false} />
-            </label>
-          </div>
-        )}
-        {error && <Notice tone="danger" inline>{error}</Notice>}
-        <div className="dialog-bar">
-          <Button variant="ghost" kbd="esc" onClick={onClose}>
-            {tr('Back')}
-          </Button>
-          <Button variant="primary" kbd="↵" disabled={busy} onClick={submit}>
-            {kind === 'codex' || kind === 'antigravity' ? tr('Add, then sign in') : info.key && !info.keyOptional ? tr('Add, then enter the key') : tr('Add')}
-          </Button>
-        </div>
-      </div>
-    </div>
   );
 }
 

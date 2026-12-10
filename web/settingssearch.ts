@@ -121,7 +121,7 @@ export const SETTINGS_INDEX: SettingsEntry[] = [
   { section: "accounts", label: "Automatic leans to", words: "automatic auto routing cheaper faster quality" }, // i18n-ignore
   { section: "accounts", label: "Your subscriptions", words: "subscriptions order next one most room left usage fallback limit runs out claude chatgpt codex google antigravity" }, // i18n-ignore
   { section: "accounts", label: "Claude accounts", words: "claude anthropic account login subscription max pro plan usage limit switch", find: "Claude" }, // i18n-ignore
-  { section: "accounts", label: "Add a provider", words: "add provider model api key" }, // i18n-ignore
+  { section: "accounts", label: "Add a provider", words: "add provider model api key agent acp coding agent sign in login wizard" }, // i18n-ignore
   { section: "accounts", label: "Google Antigravity", group: "Providers", words: "gemini google agy antigravity", find: "Google" }, // i18n-ignore
   { section: "accounts", label: "OpenAI Codex", group: "Providers", words: "openai codex gpt chatgpt", find: "OpenAI" }, // i18n-ignore
   { section: "accounts", label: "OpenRouter", group: "Providers", words: "openrouter open models api key", find: "Open source" }, // i18n-ignore
