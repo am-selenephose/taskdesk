@@ -150,7 +150,6 @@
     "button-raw": 1
   },
   "web/ModelsPage.tsx": {
-    "btn-class": 1,
     "button-raw": 1,
     "part-class": 2
   },
@@ -343,8 +342,7 @@
     "selector-dup": 6
   },
   "web/dialogs.tsx": {
-    "button-raw": 6,
-    "part-class": 1
+    "button-raw": 4
   },
   "web/jobs.tsx": {
     "button-raw": 2
