@@ -20,6 +20,7 @@ import { RowMenu, type Item } from './RowMenu.tsx';
 import { t, useT } from './i18n.ts';
 import { NO_PROVIDER, byVendor, fullest, providerGroups, providerLimit, vendorOrder, type Section, type Win } from './vendors.ts';
 import { Badge, Button, Notice, Progress, Segmented } from "./ui.tsx";
+import { SetTitle } from './Settings.tsx';
 
 /** Automatic's modes (server/modelroute.ts, RouteMode). */
 const ROUTE_MODE_INFO: Record<RouteMode, { label: string; tip: string }> = {
@@ -405,17 +406,19 @@ export function ModelsPage({ onClose, onSaved, onSignIn }: { onClose: () => void
   };
 
   return (
-    <Surface onClose={onClose} className="acct-dialog models-page">
-      <div className="mpage-head">
-        <h2>{tr('AI models')}</h2>
-        <span className="mrow-fill" />
-        <button type="button" className={`btn sm ghost ${loading ? 'busy' : ''}`} onClick={() => !loading && load(true)} data-tip={tr('Check the usage again · R')}>
-          {loading ? <span className="spin sm" /> : <I.refresh />} {tr('Refresh')}
-        </button>
-        <Button variant="primary" size="sm" onClick={() => setAddKind('any')} tip={tr('Add an AI provider or agent · A')}>
-          <I.plus /> {tr('Add')}
-        </Button>
-      </div>
+    <Surface onClose={onClose} className="acct-dialog models-page pcards-page">
+      {/* The head like T3 Code's provider settings: title and what the page does on the left, Refresh and the one
+          primary action, Add provider (A), on the right; it wraps under the text on a narrow window. */}
+      <SetTitle title={tr('AI models')} sub={tr('New tasks run on the account or provider you pick.')}>
+        <span className="pcards-head-acts">
+          <Button variant="ghost" size="sm" className={loading ? 'busy' : undefined} icon={loading ? <span className="spin sm" /> : <I.refresh />} onClick={() => !loading && load(true)} tip={tr('Check the usage again · R')}>
+            {tr('Refresh')}
+          </Button>
+          <Button variant="primary" size="sm" icon={<I.plus />} kbd="A" onClick={() => setAddKind('any')} tip={tr('Add an AI provider or agent · A')}>
+            {tr('Add provider')}
+          </Button>
+        </span>
+      </SetTitle>
 
       <div className="mrow mrow-default">
         <div className="mrow-main">
