@@ -28,7 +28,7 @@ export function ProviderCard({
   className = '',
   children,
 }: {
-  /** Its number for 1–9 (0-based place); none: no number, the room stays. */
+  /** Its number for 1–9 (0-based place; past 9 the room stays); none: a page without numbers, no room for them. */
   num?: number;
   logo: ReactNode;
   name: string;
@@ -56,7 +56,7 @@ export function ProviderCard({
 }) {
   const body = (
     <>
-      {num !== undefined && num < 9 ? <kbd>{num + 1}</kbd> : <span className="kbd-space" />}
+      {num === undefined ? null : num < 9 ? <kbd>{num + 1}</kbd> : <span className="kbd-space" />}
       <span className="acct-head">
         {logo}
         <span className="acct-email">{name}</span>
