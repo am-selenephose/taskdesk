@@ -511,4 +511,5 @@ export const DE_SETTINGS: Record<string, string> = {
   "Check the status again": "Status erneut prüfen",
   "Show or hide the sign-in terminal": "Anmelde-Terminal zeigen oder ausblenden",
   "Taskdesk has no pinned version of {name} yet, so it cannot be installed on this server.": "Taskdesk hat noch keine festgelegte Version von {name}, daher lässt es sich auf diesem Server nicht installieren.",
+  'Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.': 'Claude ist bereit. Füge hier ein weiteres Claude-Konto hinzu: Aufgaben wechseln zum nächsten Konto, wenn eines sein Limit erreicht.',
 };

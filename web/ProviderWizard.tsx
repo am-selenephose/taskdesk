@@ -434,7 +434,9 @@ function SignInStep({ entry, catalog, prov, onProv, onBack, onClose }: { entry: 
           <span className="wiz-status" role="status">{status ? serverText(status.status) : tr('Checking…')}</span>
         </div>
 
-        {ready ? (
+        {/* Claude adds an account each time (several accounts take turns at their limits), also when one is ready. */}
+        {claude && ready && <p className="tm-note">{tr('Claude is ready. Add another Claude account here: tasks move to the next account when one reaches its limit.')}</p>}
+        {ready && !claude ? (
           <p className="tm-note">{tr('{name} is ready. New tasks can run on it: pick it in the model picker.', { name: status?.name ?? tr(entry.label) })}</p>
         ) : missing ? (
           <div className="wiz-install">
@@ -502,7 +504,7 @@ function SignInStep({ entry, catalog, prov, onProv, onBack, onClose }: { entry: 
         )}
         <Button variant="ghost" kbd="R" onClick={check} tip={tr('Check the status again · R')}>{tr('Check again')}</Button>
         <span className="mrow-fill" />
-        <Button variant={ready ? 'primary' : 'ghost'} kbd={ready ? '↵' : undefined} onClick={onClose}>{ready ? tr('Done') : tr('Finish later')}</Button>
+        <Button variant={ready ? 'primary' : 'ghost'} kbd={ready && !claude ? '↵' : undefined} onClick={onClose}>{ready ? tr('Done') : tr('Finish later')}</Button>
       </div>
     </>
   );
